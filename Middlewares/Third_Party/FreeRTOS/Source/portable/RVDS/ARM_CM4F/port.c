@@ -508,12 +508,24 @@ void xPortSysTickHandler( void )
 	vPortRaiseBASEPRI();
 	{
 		/* Increment the RTOS tick. */
+#if defined( SYSVIEW_ENABLE ) && ( SYSVIEW_ENABLE == 1 )
+		traceISR_ENTER();
+#endif
 		if( xTaskIncrementTick() != pdFALSE )
 		{
+#if defined( SYSVIEW_ENABLE ) && ( SYSVIEW_ENABLE == 1 )
+			traceISR_EXIT_TO_SCHEDULER();
+#endif
 			/* A context switch is required.  Context switching is performed in
 			the PendSV interrupt.  Pend the PendSV interrupt. */
 			portNVIC_INT_CTRL_REG = portNVIC_PENDSVSET_BIT;
 		}
+#if defined( SYSVIEW_ENABLE ) && ( SYSVIEW_ENABLE == 1 )
+		else
+		{
+			traceISR_EXIT();
+		}
+#endif
 	}
 	vPortClearBASEPRIFromISR();
 }

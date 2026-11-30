@@ -38,6 +38,7 @@
 #include "motor.h"
 #include "rc.h"
 #include "altitude.h"
+#include "SEGGER_SYSVIEW.h"   /* SystemView 初始化入口；开关关闭时头文件仍可用，调用点被 #if 屏蔽 */
 
 /* USER CODE END Includes */
 
@@ -113,7 +114,7 @@ int main(void)
   MX_USART1_UART_Init();
   MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
-	
+
 	Fc_TimeInit();        /* 使能 DWT：Fc_GetMicros 的时间基准，必须最先调用 */
 	Fc_Interlock_Init();
 	Calib_Init();         /* 先于 Anonym_Init：后者用 Calib_GetSavedPid 恢复 PID */
@@ -122,8 +123,12 @@ int main(void)
 	Motor_Init();
 	Rc_Init();
 	Altitude_Init();
-	Uart1_Rx_Start(); 
-	
+	Uart1_Rx_Start();
+
+#if defined( SYSVIEW_ENABLE ) && ( SYSVIEW_ENABLE == 1 )
+	SEGGER_SYSVIEW_Conf();   /* 初始化 SystemView：使能 DWT、绑定 RTT、注册 FreeRTOS OS API */
+#endif
+
   /* USER CODE END 2 */
 
   /* Init scheduler */

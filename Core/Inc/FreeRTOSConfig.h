@@ -167,6 +167,17 @@ standard names. */
 
 /* USER CODE BEGIN Defines */
 /* Section where parameter definitions can be added (for instance, to override default ones in FreeRTOS.h) */
+
+/* SystemView 选择性编译总开关：SYSVIEW_ENABLE 定义在 SystemView/Config/SEGGER_SYSVIEW_Conf.h 中。
+ * 置 0 时下面的 include 不生效，FreeRTOS 内核 trace 宏保持默认空实现，零开销。
+ * 注意：SEGGER_SYSVIEW_FreeRTOS.h 必须放在所有 config 宏之后（SEGGER 官方要求）。
+ */
+#include "SEGGER_SYSVIEW_Conf.h"
+#if (SYSVIEW_ENABLE)
+  #define INCLUDE_xTaskGetIdleTaskHandle           1   /* SEGGER 适配层区分 Idle 用 */
+  #include "SEGGER_SYSVIEW_FreeRTOS.h"
+#endif
+
 /* USER CODE END Defines */
 
 #endif /* FREERTOS_CONFIG_H */

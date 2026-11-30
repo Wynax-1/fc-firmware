@@ -1,6 +1,6 @@
 # F401 Flight Controller
 
-基于 **STM32F401RET6** 的四旋翼飞控固件，采用 FreeRTOS + CMSIS-RTOS v2 架构，集成 Madgwick 姿态解算、串级 PID、定高辅助与匿名上位机 V7 通信协议。
+基于 **STM32F401RET6** 的四旋翼飞控固件，采用 FreeRTOS + CMSIS-RTOS v2 架构，集成 Madgwick 姿态解算、串级 PID、定高辅助与匿名上位机 V7 通信协议，并可选启用 SEGGER SystemView 做任务级运行分析。
 
 > 状态：开发中（地面调试阶段）。全部任务链路已启用（含 `ControlTask` / `RcTask`），试飞前仍需拆除桨叶完成台架验证。
 
@@ -19,6 +19,8 @@
   - [帧格式（匿名协议 V7.15）](#帧格式匿名协议-v715)
   - [上行帧](#上行帧)
   - [参数 ID 分配](#参数-id-分配)
+- [调试与可视化](#调试与可视化)
+  - [SystemView 运行分析](#systemview-运行分析)
 - [目录结构](#目录结构)
 - [构建与烧录](#构建与烧录)
   - [环境要求](#环境要求)
@@ -42,6 +44,7 @@
 | 传感器校准 | 陀螺零偏、加计零偏/比例、磁力计硬磁/软磁，Flash 掉电保存                                                |
 | 通信       | 匿名上位机 V7 协议（蓝牙 SPP），姿态/传感器实时上报 + PID 参数在线读写 + 日志窗口                       |
 | 外设驱动   | I²C 异步事务（审计 + 降级 + 总线解锁自恢复）、UART 循环 DMA、PWM 输出、PPM 输入捕获                    |
+| 调试可视化 | 可选 SEGGER SystemView（J-Link RTT，不占串口）：任务切换 / 阻塞 / ISR 时间线；`SYSVIEW_ENABLE` 单宏开关，关闭零开销 |
 
 ---
 
@@ -133,6 +136,8 @@ flowchart TB
 | `Mydrive/Src/fc_time.c`                            | 基于 DWT CYCCNT 的微秒时间戳（无回卷累计误差）                               |
 | `Mydrive/Src/altitude.c` `bmp180.c` `hcsr04.c` | 气压 / 超声测距与高度融合                                                    |
 | `Mydrive/Src/pid.c` `motor.c` `rc.c` `ppm.c` | PID 运算、混控输出、遥控归一化、PPM 捕获                                     |
+| `SystemView/SYSVIEW` `RTT`                         | SEGGER SystemView / RTT 源码与 FreeRTOS 适配层（`SYSVIEW_ENABLE` 门控）       |
+| `SystemView/Config`                                | SystemView 时间戳源、RTT 缓冲、应用信息配置（含总开关）                      |
 
 ### 控制回路
 
@@ -217,6 +222,20 @@ flowchart LR
 
 ---
 
+## 调试与可视化
+
+### SystemView 运行分析
+
+任务时间线通过 SEGGER SystemView 采集，数据走 **J-Link RTT**（不占用 USART1），可观察任务切换、`osDelay` / 队列阻塞以及 SysTick 与各 ISR 的时序。
+
+- **开关**：`SystemView/Config/SEGGER_SYSVIEW_Conf.h` 中的 `SYSVIEW_ENABLE`（默认 `1`）；也可在 Keil `Options for Target → C/C++ → Define` 末尾追加 `,SYSVIEW_ENABLE=0` 覆盖，改完只需增量编译。
+- **关闭时**：`FreeRTOSConfig.h` 不再引入 trace 宏，`main.c` 不调用 `SEGGER_SYSVIEW_Conf()`，`port.c` / `portmacro.h` 的 ISR 钩子被 `#if` 屏蔽，RTT 缓冲收缩为 64 B；实测节省 Flash ≈ 4.7 KB、RAM ≈ 5.9 KB。
+- **使用**：J-Link 连接 SWD，Keil 烧录后打开 SystemView → `Ctrl+N`（Analyze Target），CPU 选 STM32F401 开始录制，`Ctrl+T` 停止。
+
+> `port.c` / `portmacro.h` 是为 RVDS 端口补齐 `traceISR_*` 钩子；这两处属于内核文件，CubeMX 重新生成 `Middlewares` 或升级 FreeRTOS 时会被还原，需重新打补丁。完整步骤见 [docs/systemview激活.md](docs/systemview激活.md)。
+
+---
+
 ## 目录结构
 
 ```
@@ -230,7 +249,8 @@ F401-self/
 │   ├── Inc/
 │   └── Src/
 ├── MDK-ARM/              # Keil 工程（F401.uvprojx）与 RTE 配置
-├── docs/                 # 协议与设计文档
+├── SystemView/           # SEGGER SystemView / RTT 源码与 FreeRTOS 适配（可开关）
+├── docs/                 # 协议、SystemView 激活指南等文档
 ├── F401.ioc              # CubeMX 工程源文件（唯一配置源）
 └── .gitignore
 ```
@@ -246,7 +266,7 @@ F401-self/
 | Keil MDK-ARM    | 5.32 及以上（ARM Compiler 5） |
 | STM32CubeMX     | 6.16.1（如需重新生成工程）    |
 | STM32Cube FW_F4 | V1.28.3                       |
-| 调试器          | ST-Link（SWD）                |
+| 调试器          | ST-Link（SWD）；SystemView 录制需 J-Link（RTT） |
 
 ### 编译
 
@@ -277,6 +297,7 @@ F401-self/
 - **无运行期动态分配**：TX 使用静态块池，队列仅存指针，禁止在任务中 `malloc`。
 - **数据结构传递**：跨任务共享一律通过 `FcChan_Publish` / `FcChan_Read` 快照通道，不共享裸指针。
 - **时间基准**：统一使用 `Fc_GetMicros()`（DWT），不使用 `HAL_GetTick()`（Flash 擦除期间会停摆）。
+- **SystemView 门控**：所有 trace 钩子与初始化调用必须包在 `#if defined(SYSVIEW_ENABLE) && (SYSVIEW_ENABLE == 1)` 内，保证关闭时零开销。
 - **中文注释**：代码注释统一使用中文，函数头采用 Doxygen 风格。
 
 ---
@@ -286,6 +307,7 @@ F401-self/
 - 航点读写帧（`0x60` / `0x61`）与校准命令帧（`0xE0` 的校准 CID）尚未实现，`0xE0` 仅回校验帧。
 - `DisplayTask` 尚未接入 OLED 驱动。
 - 高度融合与定高辅助仍在地面验证阶段，未经飞行验证。
+- SystemView 依赖 J-Link RTT，ST-Link 调试器无法采集。
 
 > ⚠️ **安全声明**：本固件处于开发阶段。任何装机试飞前，请务必拆除桨叶完成台架验证，并确认 `SafetyTask` 的解锁与看门狗逻辑符合预期。
 
@@ -294,6 +316,8 @@ F401-self/
 ## 参考资料
 
 - [匿名通信协议 V7.15](docs/匿名通信协议V7.md)
+- [SystemView 激活指南](docs/systemview激活.md)
+- SEGGER SystemView User Guide / [FreeRTOS with SystemView](https://kb.segger.com/FreeRTOS_with_SystemView)
 - Madgwick, S. *An efficient orientation filter for inertial and inertial/magnetic sensor arrays*, 2010.
 - STM32F401RE Datasheet / Reference Manual RM0368
 - FreeRTOS Kernel Documentation
