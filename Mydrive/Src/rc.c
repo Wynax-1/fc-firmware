@@ -6,13 +6,11 @@
 #include <math.h>
 #include <string.h>
 
-static fc_usec_t s_last_ok_us = 0u;
-static bool      s_alive      = false;
-static uint16_t  s_raw[8];
-static RcNorm    s_norm;
-
-static bool      s_pub_inited     = false;
-static bool      s_pub_last_valid = false;
+static fc_usec_t s_last_ok_us = 0u;        /* 最近一帧有效 PPM 的接收时刻，µs */
+static bool      s_alive      = false;     /* 链路在线：距今未超过 SAFE_RC_STALE_US */
+static uint16_t  s_raw[8];                 /* 各通道原始脉宽，µs */
+static RcNorm    s_norm;                   /* 归一化摇杆量，仅供调试 getter */
+static bool      s_pub_last_valid = false; /* 上次发布的 valid 状态，用于边沿重发 */
 
 static float NormStick(uint16_t us)
 {
@@ -60,10 +58,18 @@ void Rc_Init(void)
     PPM_Init();
     s_alive          = false;
     s_last_ok_us     = 0u;
-    s_pub_inited     = false;
     s_pub_last_valid = false;
     memset(s_raw,  0, sizeof(s_raw));
     memset(&s_norm, 0, sizeof(s_norm));
+
+    /* 发布一帧 valid=false 的初始快照：让 g_chan_rc.seq 从 0 变为非 0，
+     * 读者自开机起就能读到"链路未通"这一确定状态，
+     * 无需再靠 s_pub_inited 区分"从未发布"。
+     * 前提：必须在 Fc_Interlock_Init() 之后调用（main.c 已保证）。 */
+    RcCommandSnapshot snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.valid = false;
+    FcChan_Publish(&g_chan_rc, &snap, Fc_GetMicros());
 }
 
 void Rc_TaskStep(void)
@@ -99,9 +105,7 @@ void Rc_TaskStep(void)
         memset(&s_norm, 0, sizeof(s_norm));
     }
 
-    const bool need_pub = got_new
-                       || (s_alive != s_pub_last_valid)
-                       || !s_pub_inited;
+    const bool need_pub = got_new || (s_alive != s_pub_last_valid);
     if (!need_pub) { return; }
 
     RcCommandSnapshot snap;
@@ -113,7 +117,6 @@ void Rc_TaskStep(void)
     FcChan_Publish(&g_chan_rc, &snap, now);
 
     s_pub_last_valid = s_alive;
-    s_pub_inited     = true;
 }
 
 /* ---- 以下 getter 仅调试用 ---- */

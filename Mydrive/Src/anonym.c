@@ -36,18 +36,18 @@
 #define DBG_ID_TGT_PITCH   32u   /* 目标 Pitch 0.01°，±4000 即 ±40°（与 ATT_TILT_HARD_DEG 一致） */
 #define DBG_ID_TGT_YAW_R   33u   /* 目标 Yaw Rate 0.01°/s */
 
-static volatile int32_t s_dbg_mode       = 0;
-static volatile int32_t s_dbg_throttle   = 1000;
-static volatile int32_t s_dbg_tgt_roll   = 0;
-static volatile int32_t s_dbg_tgt_pitch  = 0;
-static volatile int32_t s_dbg_tgt_yaw_r  = 0;
+static volatile int32_t s_dbg_mode       = 0;      /* 调试模式：0=禁用 1=定姿 2=定角速度 */
+static volatile int32_t s_dbg_throttle   = 1000;   /* 测试油门，单位 µs（1000~2000） */
+static volatile int32_t s_dbg_tgt_roll   = 0;      /* 目标 Roll，0.01°（±4000） */
+static volatile int32_t s_dbg_tgt_pitch  = 0;      /* 目标 Pitch，0.01°（±4000） */
+static volatile int32_t s_dbg_tgt_yaw_r  = 0;      /* 目标 Yaw Rate，0.01°/s（±2000） */
 
 
-static volatile int16_t s_tw_sr = 0;      /* 0.01° */
-static volatile int16_t s_tw_sp = 0;
-static volatile int16_t s_tw_sy = 0;      /* 0.01°/s */
-static volatile uint8_t s_tw_status = 0u;
-static volatile uint8_t s_tw_mode   = 0u;
+static volatile int16_t s_tw_sr = 0;      /* 0.01°：回传的目标 Roll */
+static volatile int16_t s_tw_sp = 0;      /* 0.01°：回传的目标 Pitch */
+static volatile int16_t s_tw_sy = 0;      /* 0.01°/s：回传的目标 Yaw Rate */
+static volatile uint8_t s_tw_status = 0u; /* 调参回传状态位 */
+static volatile uint8_t s_tw_mode   = 0u; /* 调参回传模式 */
 
 /* ==========================================================================
  * PID 参数缓存（ID 2000~2020，内部域 0~100，协议值 = 增益 × 1e5）

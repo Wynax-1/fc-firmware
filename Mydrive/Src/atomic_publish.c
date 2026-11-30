@@ -70,8 +70,9 @@ void FcChan_Publish(FcChannel *ch, const void *src, fc_usec_t usec)
 
     /* 1) seq 先变成奇数：告知读者"正在写"；
      *    回绕时跳过 0，避免读者把 seq==0 误判为"从未发布" */
-    uint32_t seq_odd = ch->seq + 1u;
-    if (seq_odd == 0u) { seq_odd = 1u; }
+    uint32_t seq_odd  = ch->seq + 1u;
+    uint32_t seq_even = seq_odd + 1u;
+    if (seq_even == 0u) { seq_odd = 1u; seq_even = 2u; }  /* 回绕：跳过 0 */
     ch->seq = seq_odd;
     __DMB();
 
@@ -82,7 +83,7 @@ void FcChan_Publish(FcChannel *ch, const void *src, fc_usec_t usec)
     {
         FcStamp *st = (FcStamp *)(void *)ch->slot[next];
         st->usec = usec;
-        st->seq  = seq_odd + 1u;
+        st->seq  = seq_even;
     }
     __DMB();
 
@@ -91,7 +92,7 @@ void FcChan_Publish(FcChannel *ch, const void *src, fc_usec_t usec)
      *    这样读者只要看到 seq 未变，就一定能读到与 seq 对应的那个槽。 */
     ch->active = next;
     __DMB();
-    ch->seq = seq_odd + 1u;
+    ch->seq = seq_even;
 }
 
 /**
@@ -110,9 +111,10 @@ bool FcChan_Read(const FcChannel *ch, void *dst)
     for (uint32_t attempt = 0u; attempt < 4u; ++attempt) {
         const uint32_t s1 = ch->seq;
 
-        /* 奇数 = 写者正在写入；0 = 从未发布过 */
-        if (((s1 & 1u) != 0u) || (s1 == 0u)) {
-            continue;
+        /* 0 = 从未发布过；奇数相位可以读：
+         * 写者只写另一个槽，活动槽始终是上一版完整数据 */
+        if (s1 == 0u) {
+            return false;
         }
         __DMB();
 
