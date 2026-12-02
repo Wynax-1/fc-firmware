@@ -3,7 +3,7 @@
 #include "i2c_adapter.h"
 #include "gy87.h"          /* GY87_MPU_ADDR：关键设备判定 */
 #include "iwdg.h"
-#include "rc.h"            /* RC_THR 枚举、RC_THR_ARM_WIN_*_US 解锁窗口 */
+#include "rc.h"            /* RC_THR_ARM_WIN_*_N 解锁窗口 */
 #include "FreeRTOS.h"
 #include "task.h"          /* taskENTER_CRITICAL */
 #include <stdint.h>
@@ -137,8 +137,8 @@ void Safety_Step(const AttitudeSnapshot *att,
 
     /* ---- RC 即时健康（从快照读取） ---- */
     const bool rc_alive = (rc != NULL) && rc->valid;
-    /* 油门解锁判据：归一化域，随 rc.h 的 RC_CAL_* 标定，端点偏差不影响 */
-    const float thr_n  = (rc != NULL) ? Rc_ThrottleNorm(rc->ch[RC_THR]) : 0.0f;
+    /* 油门解锁判据：直接取 RcTask 已算好的归一化油门，与 ControlTask 同源 */
+    const float thr_n  = (rc != NULL) ? rc->thr : 0.0f;
     const bool thr_low = rc_alive
                       && (thr_n >= RC_THR_ARM_WIN_LO_N)
                       && (thr_n <= RC_THR_ARM_WIN_HI_N);

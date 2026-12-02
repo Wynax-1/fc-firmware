@@ -100,7 +100,7 @@ static inline void PeriodWait(uint32_t *wake, uint32_t period)
 #define ATT_TILT_STICK_DEG   30.0f
 
 /* ==========================================================================
- * CH5 三档传感器上限（aux_us[0]）：与定高辅助无关，始终参与编译
+ * CH5 三档传感器上限（aux[0]）：与定高辅助无关，始终参与编译
  * ========================================================================== */
 /* 滞回：±200µs 进入 / ±100µs 退出（µs 域） */
 #define CH5_HI_TH        1700u
@@ -109,7 +109,7 @@ static inline void PeriodWait(uint32_t *wake, uint32_t period)
 #define CH5_LO_REL_TH    1400u
 
 /* ==========================================================================
- * CH7 两档开关（aux_us[2]）：电机锁 / 一键起飞触发 —— 始终参与编译
+ * CH7 两档开关（aux[2]）：电机锁 / 一键起飞触发 —— 始终参与编译
  * --------------------------------------------------------------------------
  * 两种模式下都是"拨高才允许电机转"的硬开关：
  *  - FEATURE_ALT_ASSIST 开：拨高 = 解锁并一键起飞；拨低 = 缓降/撤销解锁
@@ -132,7 +132,7 @@ static inline void PeriodWait(uint32_t *wake, uint32_t period)
  * 未定义时：本节 CH6 与高度环/状态机全部不编译，CH3 油门按标准全行程直通。
  * ========================================================================== */
 #ifdef FEATURE_ALT_ASSIST
-/* CH6 一键起飞高度：aux_us[1] 线性映射 1.8~3.5 m，CH7 边沿瞬间锁存 */
+/* CH6 一键起飞高度：aux[1] 线性映射 1.8~3.5 m，CH7 边沿瞬间锁存 */
 #define TKOF_ALT_MIN_M   1.8f
 #define TKOF_ALT_MAX_M   3.5f
 #define TKOF_ALT_MID_M   2.65f
@@ -468,9 +468,7 @@ void Control_Task(void *argument)
 		const bool dbg_mode = (dbg.mode != 0);   /* 非 0 即接管 */
 
 		RcCommandSnapshot rc_snap;
-		RcNorm rcn;
-		const bool rc_ok = FcChan_Read(&g_chan_rc, &rc_snap)
-                && Rc_Normalize(&rc_snap, &rcn);
+		const bool rc_ok = FcChan_Read(&g_chan_rc, &rc_snap) && rc_snap.valid;
 
 		/* ---- 2. 目标量决策（DBG 优先，其次 RC，最后 idle） ---- */
 		float    tgt_roll_deg  = 0.0f;
@@ -487,18 +485,18 @@ void Control_Task(void *argument)
 			control_on    = true;
 		} else if (rc_ok) {
 			/* 摇杆 → 目标姿态（满舵 ±ATT_TILT_STICK_DEG）、偏航速率（±90°/s） */
-			tgt_roll_deg  = rcn.roll  * ATT_TILT_STICK_DEG;
-			tgt_pitch_deg = -rcn.pitch * ATT_TILT_STICK_DEG;
-			tgt_yaw_rate  = rcn.yaw * 90.0f * 0.0174533f;
+			tgt_roll_deg  = rc_snap.roll  * ATT_TILT_STICK_DEG;
+			tgt_pitch_deg = -rc_snap.pitch * ATT_TILT_STICK_DEG;
+			tgt_yaw_rate  = rc_snap.yaw * 90.0f * 0.0174533f;
 #ifdef FEATURE_ALT_ASSIST
 			/* 回中油门杆手动直通：仅用上半程（回中=怠速，满上=2000µs）；
 			 * 定高辅助可用时本值被 2f 接管覆盖 */
-			float t = rcn.thr - 0.5f;
+			float t = rc_snap.thr - 0.5f;
 			if (t < 0.0f) { t = 0.0f; }
 			thr_us        = (uint16_t)(1000.0f + t * 2000.0f);
 #else
 			/* 标准油门直通：CH3 全行程 1000~2000µs → 1000~2000µs */
-			thr_us        = (uint16_t)(1000.0f + rcn.thr * 1000.0f);
+			thr_us        = (uint16_t)(1000.0f + rc_snap.thr * 1000.0f);
 #endif
 			control_on    = true;
 		} else {
@@ -527,11 +525,11 @@ void Control_Task(void *argument)
 		/* ---- 2b. CH5 三档传感器上限（滞回消抖；RC 丢失保持最后档位） ---- */
 		if (rc_ok) {
 			uint8_t pos = ch5_pos;
-			if (pos == 2u)      { if (rcn.aux_us[0] < CH5_HI_REL_TH) { pos = 1u; } }
-			else if (pos == 0u) { if (rcn.aux_us[0] > CH5_LO_REL_TH) { pos = 1u; } }
+			if (pos == 2u)      { if (rc_snap.aux[0] < CH5_HI_REL_TH) { pos = 1u; } }
+			else if (pos == 0u) { if (rc_snap.aux[0] > CH5_LO_REL_TH) { pos = 1u; } }
 			else {
-				if (rcn.aux_us[0] > CH5_HI_TH)       { pos = 2u; }
-				else if (rcn.aux_us[0] < CH5_LO_TH)  { pos = 0u; }
+				if (rc_snap.aux[0] > CH5_HI_TH)       { pos = 2u; }
+				else if (rc_snap.aux[0] < CH5_LO_TH)  { pos = 0u; }
 			}
 			if (pos != ch5_pos) {
 				static const char *const mode_name[3] = {"SENS:GYRO", "SENS:IMU6", "SENS:MARG9"};
@@ -555,15 +553,15 @@ void Control_Task(void *argument)
 			if (!ch7_synced) {
 				/* 上电/恢复首帧：直接锁存当前档位为基准电平，不产生边沿，
 				 * 防止开机时 CH7 已停在 H 被合成成 L→H 边沿误触发解锁 */
-				ch7_lvl      = (rcn.aux_us[2] > CH7_HI_TH);
-				ch7_low_seen = (rcn.aux_us[2] < CH7_LO_TH);
+				ch7_lvl      = (rc_snap.aux[2] > CH7_HI_TH);
+				ch7_low_seen = (rc_snap.aux[2] < CH7_LO_TH);
 				ch7_synced   = true;
 				ch7_cnt      = 0u;
 			} else {
-				if (rcn.aux_us[2] > CH7_HI_TH)      { cand = true;  }
-				else if (rcn.aux_us[2] < CH7_LO_TH) { cand = false; }
+				if (rc_snap.aux[2] > CH7_HI_TH)      { cand = true;  }
+				else if (rc_snap.aux[2] < CH7_LO_TH) { cand = false; }
 				/* 见过低位才记录：解锁沿必须来自"低→高"，上电即为高不算 */
-				if (rcn.aux_us[2] < CH7_LO_TH)      { ch7_low_seen = true; }
+				if (rc_snap.aux[2] < CH7_LO_TH)      { ch7_low_seen = true; }
 			}
 		}
 		if (ch7_synced && cand != ch7_lvl) {
@@ -602,7 +600,7 @@ void Control_Task(void *argument)
 			if (ch7_rise && !ch7_session) {
 				/* L→H：锁存 CH6 目标高度；未解锁则发 RC 解锁请求，条件由 Safety 裁决 */
 				tko_alt_m = FC_SAT(TKOF_ALT_MID_M
-				                   + ((float)rcn.aux_us[1] - 1500.0f) / 500.0f * TKOF_ALT_HALF_M,
+				                   + ((float)rc_snap.aux[1] - 1500.0f) / 500.0f * TKOF_ALT_HALF_M,
 				                   TKOF_ALT_MIN_M, TKOF_ALT_MAX_M);
 				h_tgt_m      = alt_ok ? alt.height_m : 0.0f;
 				base_01      = (float)(prev_thr_us - MOTOR_US_MIN) / 1000.0f;
@@ -687,9 +685,9 @@ void Control_Task(void *argument)
 					}
 				} else if (assist_state == ASSIST_HOLD) {
 					/* 回中油门杆：回中=定高，推/拉=高度速率指令（±80µs 死区）；
-					 * RC 丢失时 rcn 无效，必须置 0 保持当前高度 */
+					 * RC 丢失时快照无效，必须置 0 保持当前高度 */
 					if (!rc_ok) { vz_cmd = 0.0f; break; }
-					float t = rcn.thr - 0.5f;
+					float t = rc_snap.thr - 0.5f;
 					if ((t > -VZ_DEADBAND) && (t < VZ_DEADBAND)) { t = 0.0f; }
 					else { t -= (t > 0.0f) ? VZ_DEADBAND : -VZ_DEADBAND; }
 					vz_cmd = FC_SAT(t / (0.5f - VZ_DEADBAND), -1.0f, 1.0f) * VZ_STICK_MAX;
