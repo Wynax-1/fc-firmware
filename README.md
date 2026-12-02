@@ -35,16 +35,16 @@
 
 ## 功能特性
 
-| 类别       | 内容                                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------- |
-| 姿态解算   | Madgwick AHRS，支持陀螺 / 6 轴 IMU / 9 轴 MARG 三档切换，磁力计可用性动态判定                           |
+| 类别       | 内容                                                                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 姿态解算   | Madgwick AHRS，支持陀螺 / 6 轴 IMU / 9 轴 MARG 三档切换，磁力计可用性动态判定                                                         |
 | 控制       | 姿态外环（角度→角速度）+ 角速度内环（串级 PID），500 Hz 内环 / 200 Hz 外环；D 项低通、积分限幅与抗饱和；PID 整定后可显式落盘掉电保持 |
-| 定高辅助   | 气压计 + 超声波融合，CH7 一键起飞 / 定高 / 缓降状态机，含落地检测与悬停油门自学习                       |
-| 安全层     | 独立 SafetyTask 状态机（DISARMED / ARM_PENDING / ARMED / FATAL），链路失效与超温超倾判据，看门狗门控    |
-| 传感器校准 | 陀螺零偏、加计零偏/比例、磁力计硬磁/软磁，Flash 掉电保存                                                |
-| 通信       | 匿名上位机 V7 协议（蓝牙 SPP），姿态/传感器实时上报 + PID 参数在线读写 + 日志窗口                       |
-| 外设驱动   | I²C 异步事务（审计 + 降级 + 总线解锁自恢复）、UART 循环 DMA、PWM 输出、PPM 输入捕获                    |
-| 调试可视化 | 可选 SEGGER SystemView（J-Link RTT，不占串口）：任务切换 / 阻塞 / ISR 时间线；`SYSVIEW_ENABLE` 单宏开关，关闭零开销 |
+| 定高辅助   | 气压计 + 超声波融合，CH7 一键起飞 / 定高 / 缓降状态机，含落地检测与悬停油门自学习                                                     |
+| 安全层     | 独立 SafetyTask 状态机（DISARMED / ARM_PENDING / ARMED / FATAL），链路失效与超温超倾判据，看门狗门控                                  |
+| 传感器校准 | 陀螺零偏、加计零偏/比例、磁力计硬磁/软磁，Flash 掉电保存                                                                              |
+| 通信       | 匿名上位机 V7 协议（蓝牙 SPP），姿态/传感器实时上报 + PID 参数在线读写 + 日志窗口                                                     |
+| 外设驱动   | I²C 异步事务（审计 + 降级 + 总线解锁自恢复）、UART 循环 DMA、PWM 输出、PPM 输入捕获                                                  |
+| 调试可视化 | 可选 SEGGER SystemView（J-Link RTT，不占串口）：任务切换 / 阻塞 / ISR 时间线；`SYSVIEW_ENABLE` 单宏开关，关闭零开销                 |
 
 ---
 
@@ -136,12 +136,12 @@ flowchart TB
 | `Mydrive/Src/fc_time.c`                            | 基于 DWT CYCCNT 的微秒时间戳（无回卷累计误差）                               |
 | `Mydrive/Src/altitude.c` `bmp180.c` `hcsr04.c` | 气压 / 超声测距与高度融合                                                    |
 | `Mydrive/Src/pid.c` `motor.c` `rc.c` `ppm.c` | PID 运算、混控输出、遥控归一化、PPM 捕获                                     |
-| `SystemView/SYSVIEW` `RTT`                         | SEGGER SystemView / RTT 源码与 FreeRTOS 适配层（`SYSVIEW_ENABLE` 门控）       |
+| `SystemView/SYSVIEW` `RTT`                       | SEGGER SystemView / RTT 源码与 FreeRTOS 适配层（`SYSVIEW_ENABLE` 门控）    |
 | `SystemView/Config`                                | SystemView 时间戳源、RTT 缓冲、应用信息配置（含总开关）                      |
 
 ### 控制回路
 
-外环（角度）与内环（角速度）均以 500 Hz 运行，外环目标由 RC 摇杆或上位机 DBG 指令给出，内环输出归一化扭矩后送混控：
+内环（角速度）以 500 Hz（2 ms 节拍）运行；外环（角度）在同一任务内仅在新姿态帧到达时执行（约 200 Hz）。外环目标由 RC 摇杆或上位机 DBG 指令给出，内环输出归一化扭矩后送混控：
 
 ```mermaid
 flowchart LR
@@ -167,7 +167,7 @@ flowchart LR
 | `ControlTask`  | Realtime     | 512      | 2 ms（500 Hz）           | 串级 PID、定高辅助、混控输出                |
 | `AttitudeTask` | High         | 768      | 5 ms（200 Hz，事件驱动） | Madgwick 解算并发布姿态快照                 |
 | `SafetyTask`   | AboveNormal4 | 384      | 10 ms                    | 安全仲裁、状态机、喂狗                      |
-| `RcTask`       | AboveNormal2 | 320      | 事件驱动                 | PPM 解析与遥控快照                          |
+| `RcTask`       | AboveNormal2 | 320      | 5 ms 轮询（新帧即发布）  | PPM 解析、摇杆归一化与遥控快照              |
 | `BusTask`      | Normal4      | 512      | 1 ms                     | IMU 采样（磁力计 10 Hz 抽取）、高度融合     |
 | `CommTask`     | Normal       | 320      | 10 ms                    | 排空 RX 环形缓冲、协议解析、周期上报、TX 泵 |
 | `DisplayTask`  | BelowNormal  | 256      | —                       | OLED 显示（占位）                           |
@@ -261,11 +261,11 @@ F401-self/
 
 ### 环境要求
 
-| 工具            | 版本                          |
-| --------------- | ----------------------------- |
-| Keil MDK-ARM    | 5.32 及以上（ARM Compiler 5） |
-| STM32CubeMX     | 6.16.1（如需重新生成工程）    |
-| STM32Cube FW_F4 | V1.28.3                       |
+| 工具            | 版本                                            |
+| --------------- | ----------------------------------------------- |
+| Keil MDK-ARM    | 5.32 及以上（ARM Compiler 5）                   |
+| STM32CubeMX     | 6.16.1（如需重新生成工程）                      |
+| STM32Cube FW_F4 | V1.28.3                                         |
 | 调试器          | ST-Link（SWD）；SystemView 录制需 J-Link（RTT） |
 
 ### 编译
@@ -296,6 +296,7 @@ F401-self/
 - **I²C 单写者**：I²C1 总线只允许 `BusTask` 直接触碰；其他任务改寄存器须走 `I2C_QueueSubmit()` 慢路径队列。
 - **无运行期动态分配**：TX 使用静态块池，队列仅存指针，禁止在任务中 `malloc`。
 - **数据结构传递**：跨任务共享一律通过 `FcChan_Publish` / `FcChan_Read` 快照通道，不共享裸指针。
+- **遥控归一化**：CH1–CH4 仅在 `RcTask` 收到新 PPM 帧时归一化一次并写入 `RcCommandSnapshot`，其余任务直接读快照；CH5–CH8 保留原始脉宽 µs，按阈值直接判档。
 - **时间基准**：统一使用 `Fc_GetMicros()`（DWT），不使用 `HAL_GetTick()`（Flash 擦除期间会停摆）。
 - **SystemView 门控**：所有 trace 钩子与初始化调用必须包在 `#if defined(SYSVIEW_ENABLE) && (SYSVIEW_ENABLE == 1)` 内，保证关闭时零开销。
 - **中文注释**：代码注释统一使用中文，函数头采用 Doxygen 风格。
